@@ -26,6 +26,14 @@ Crawlers drop from above, feint across the passage or pursue from the side. List
 
 The first junction is 175 m from the entrance. Steer left or right when the passage prompt appears. Tap a route or steer during the last 80 m. The choice locks in 24 m before the fork. The vessel takes the nearer opening if no direction was chosen. It banks through a 90° bend while you retain altitude control. The renderer streams short sections around the current position and briefly previews both exits. The simulation creates hazards only for the chosen passage.
 
+## Vertical routes and structural failures
+
+Both branches at the first junction descend. At later junctions one branch stays on the current level and one drops. Check the level labels before committing. The craft pitches down automatically, travels vertically for 75 m, then levels out about 139 m below the entrance. The controls remain relative to the craft throughout. Each completed descent earns 250 points before multipliers.
+
+A roof collapse sends a hanging section of the tunnel into your path. Fly under it, move around the side or use two pulses to destroy it. Watch for a flash and debris blowing in from a side wall before a crawler emerges. The solid hanging structure and the crawler can damage your hull. Flying sparks and individual fragments are visual effects.
+
+The route stores a single bend, level count and seed. Tunnel sections are built in 25 m increments within a moving window. Short previews of the two exits share the same geometry as the selected branch. The unchosen branch and old sections are released as you pass. Explosions and breaches are limited to the current area, and replays from earlier flight models retain their original route spacing.
+
 ## Scoring
 
 Each metre earns one point, doubled at boost speed. Thread turquoise gates for 150 points and a pulse cell. Clear wrecks for 100, dodge a crawler for 125 or skim either obstacle for 225. A crawler kill earns 300, rising to 500 for a countershot.

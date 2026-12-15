@@ -70,6 +70,11 @@ export function Instructions() {
         <kbd>A / D</kbd>Steer or tap a route. Resupply restores 20 hull and all cells. Infested doubles
         points and sends two crawlers.
       </div>
+      <p>
+        Down arrows mark vertical shafts. The craft pitches down automatically. Steer across the shaft to
+        collect gates. Dive below falling ceilings or fire twice to clear them. Listen for a wall tearing
+        open before a crawler emerges.
+      </p>
       <div>
         <kbd>Esc</kbd>Pause, review controls or end the flight.
       </div>

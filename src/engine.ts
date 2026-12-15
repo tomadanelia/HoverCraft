@@ -1,5 +1,9 @@
 import {
   choose,
+  DROP_EXTENSION,
+  EXIT,
+  levelAt,
+  type Frame,
   enter,
   freshRoute,
   LANE,
@@ -33,7 +37,16 @@ type Hunter = {
   perchX: number
   perchY: number
 }
-export type Item = Point & { kind: Wreck | 'crawler'; spawn?: number; hunter?: Hunter; hitAt?: number }
+export type Item = Point & {
+  kind: Wreck | 'crawler'
+  spawn?: number
+  hunter?: Hunter
+  hitAt?: number
+  collapse?: boolean
+  wall?: boolean
+  opened?: number
+}
+export type Blast = Point & { frame: Frame; time: number; kind: 'roof' | 'wall' | 'explosion' | 'crash' }
 export type Discharge = Point & { time: number; hit: boolean; destroyed: boolean }
 export const itemKey = (p: Item) => p.spawn ?? p.z
 export const clamp = (n: number, min: number, max: number) => Math.max(min, Math.min(n, max))
@@ -127,7 +140,7 @@ export const CHAIN_TIME = 4,
   SELECT_AT = 80,
   COMMIT_AT = 24
 type Reward = { label: string; points: number; time: number }
-export function initial(seed: number | null = 1, scored = seed !== null) {
+export function initial(seed: number | null = 1, scored = seed !== null, maze = scored) {
   return {
     seed,
     scored,
@@ -160,16 +173,27 @@ export function initial(seed: number | null = 1, scored = seed !== null) {
     speed: scored ? 21 : 0,
     integrity: 100,
     impact: 0,
-    route: freshRoute(),
+    route: freshRoute(maze ? seed : null),
+    blasts: [] as Blast[],
+    scars: [] as Blast[],
     items:
       seed !== null
-        ? [{ kind: 'floor', x: -3, y: 1, z: 61 } as Item, hunter(seed, 0, 127, scored)]
+        ? [
+            { kind: 'floor', x: -3, y: 1, z: 61 } as Item,
+            { ...hunter(seed, 0, 127, scored), wall: maze } as Item,
+          ]
         : ([
             { kind: 'floor', x: -3, y: 1, z: 78 },
             { kind: 'crawler', x: 1.5, y: 0, z: 116 },
           ] as Item[]),
     history: [] as [number, number][],
   }
+}
+function blast(s: State, kind: Blast['kind'], p: Point) {
+  const { x, y, z } = p
+  const event = { x, y, z, kind, time: s.t, frame: pose(s.route, z) }
+  s.blasts.push(event)
+  if (kind === 'wall' || kind === 'roof') s.scars.push(event)
 }
 export const shakeAmount = (s: State) => Math.max(0, s.impact - (s.scored ? 0.37 : 1))
 export const multiplier = (s: State) => Math.min(5, 1 + Math.floor(s.chain / 2)) * (s.risk ? 2 : 1)
@@ -194,25 +218,62 @@ function nextPassage(s: State, side: Side, risk: boolean) {
     s.charge = CELLS
   }
   award(s, risk ? 'Infested sector' : 'Resupplied', 100, false)
+  if (b.maze) {
+    for (const p of s.items) {
+      if (b.drop) {
+        p.z += DROP_EXTENSION
+        if (p.spawn !== undefined) p.spawn += DROP_EXTENSION
+      }
+      if (p.hunter)
+        p.wall = b.drop || randomAt(s.seed!, s.route.serial * 10 + (p === s.items[0] ? 7 : 8)) > 0.34
+      else if (!b.drop && randomAt(s.seed!, s.route.serial * 10 + 9) < 0.67) {
+        p.kind = 'ceiling'
+        p.collapse = true
+        p.x = 0
+        p.y = 10
+      }
+    }
+  }
   const offset = side * (s.route.serial % 2 === 0 ? -1 : 1)
   const wreck = s.items.find((p) => !p.hunter)
   const through = (p: Item): Point => {
     const a = mountAngle[p.kind as Wreck]
+    if (p.collapse) return { z: p.z - 3, x: 0, y: -5 }
     return { z: p.z - 3, x: p.x + Math.sin(a) * 4.2, y: p.y + Math.cos(a) * 4.2 }
   }
+  const start = b.start + (b.drop ? DROP_EXTENSION : 0)
   s.rings = [
-    { z: b.start + 47, x: 0, y: side * 3.5 },
-    wreck === s.items[0] ? through(wreck) : { z: b.start + 98, x: -6 * offset, y: 1 },
-    wreck === s.items[1] ? through(wreck) : { z: b.start + 168, x: 6 * offset, y: -2 },
+    wreck === s.items[0] ? through(wreck) : { z: start + 98, x: -6 * offset, y: 1 },
+    wreck === s.items[1] ? through(wreck) : { z: start + 168, x: 6 * offset, y: -2 },
   ]
+  if (b.drop) {
+    s.items.unshift({ kind: 'ceiling', x: 0, y: 10, z: b.start + 94, collapse: true })
+    s.rings.unshift(
+      { z: b.start + 91, x: 0, y: -5 },
+      { z: b.start + 162, x: 5 * side, y: 0 },
+      { z: b.start + 221, x: -4 * side, y: 1 },
+      { z: b.start + EXIT + 8, x: 3 * side, y: 1 },
+    )
+  }
+  s.rings.unshift({ z: b.start + 47, x: 0, y: b.drop ? -3 : side * 3.5 })
 }
-export const altitude = (s: State) => Math.round(120 + pose(s.route, s.z).height + s.y)
+export const altitude = (s: State) => {
+  const f = pose(s.route, s.z)
+  return Math.round(120 + f.height + s.y * Math.cos(f.pitch))
+}
 export const limitX = (s: State) => (s.route.bend ? widthAt(s.z - s.route.bend.start) - 2.7 : 13.3)
 export function targetInRange(s: State) {
   const obj = s.items[0]
-  if (!obj || obj.z < s.z || obj.z - s.z > PULSE_RANGE) return
+  if (
+    !obj ||
+    ((obj.wall || obj.collapse) && obj.opened === undefined) ||
+    obj.z < s.z ||
+    obj.z - s.z > PULSE_RANGE
+  )
+    return
   // Don't fire through the inside wall of a bend.
   if (Math.abs(pose(s.route, obj.z).heading - pose(s.route, s.z).heading) > 0.89) return
+  if (Math.abs(pose(s.route, obj.z).pitch - pose(s.route, s.z).pitch) > 0.81) return
   if (s.scored && !blocked(obj, s.x, s.y, obj.hunter ? 1.25 : 1.8)) return
   return obj
 }
@@ -221,7 +282,12 @@ export function threat(s: State) {
 }
 function hunt(s: State, p: Item, h: Hunter) {
   const range = p.z - s.z
-  if (range > 96) return
+  if (range > (p.wall ? 70 : 96)) return
+  if (p.wall && p.opened === undefined) {
+    p.opened = s.t
+    h.strikeRange -= 11
+    blast(s, 'wall', { x: h.side * 13.6, y: 1, z: p.z })
+  }
   if (h.phase === 'dormant') {
     h.phase = 'stalking'
     h.since = s.t
@@ -229,7 +295,8 @@ function hunt(s: State, p: Item, h: Hunter) {
   const elapsed = s.t - h.since
   if (h.phase === 'stalking') {
     const sway = Math.sin(elapsed * 2.8 + h.pattern)
-    const close = smooth((96 - range) / (96 - h.strikeRange))
+    const approach = p.wall ? 70 : 96
+    const close = smooth((approach - range) / (approach - h.strikeRange))
     // A ceiling drop, a crossing feint, or a low wall pursuit.
     if (h.pattern === 0) {
       p.x = h.side * 2 + sway * 3
@@ -261,6 +328,24 @@ function hunt(s: State, p: Item, h: Hunter) {
     p.y = h.perchY + (h.aimY - h.perchY) * f
     p.z -= STEP * (17 + Math.min(42, elapsed * 86))
   }
+  if (p.wall && p.opened !== undefined && h.phase !== 'lunging') {
+    const f = smooth((s.t - p.opened) / 0.37)
+    if (h.phase === 'coiling') {
+      p.x = h.perchX
+      p.y = h.perchY
+    }
+    p.x = h.side * 15 * (1 - f) + p.x * f
+    p.y = 1 + (p.y - 1) * f
+  }
+}
+function collapse(s: State, p: Item) {
+  if (p.z - s.z > 55) return
+  if (p.opened === undefined) {
+    p.opened = s.t
+    blast(s, 'roof', { x: p.x, y: 11, z: p.z })
+  }
+  const t = Math.min(1, (s.t - p.opened) / 0.58)
+  p.y = 10 - 11.5 * t * t
 }
 function pulse(s: State, fire: boolean) {
   s.cooldown = Math.max(0, s.cooldown - STEP)
@@ -277,15 +362,18 @@ function pulse(s: State, fire: boolean) {
   if (!target) return
   if (destroyed) {
     s.items.shift()
+    blast(s, 'explosion', target)
     if (target.hunter) s.kills++
     if (counter) award(s, 'Countershot', 500)
     else if (target.hunter) award(s, 'Crawler down', 300)
-    else award(s, 'Wreck cleared', 100)
+    else award(s, target.collapse ? 'Collapse cleared' : 'Wreck cleared', 100)
   } else target.hitAt = s.t
 }
 export function advance(s: State, c: Control) {
   if (s.integrity <= 0) return
   s.t += STEP
+  s.scars = s.scars.filter((p) => p.z > s.z - 30)
+  s.blasts = s.blasts.filter((p) => s.t - p.time < 2.25)
   s.impact = Math.max(0, s.impact - STEP)
   const prev = s.z,
     route = s.route
@@ -310,6 +398,8 @@ export function advance(s: State, c: Control) {
   if (s.speed < 0.02) s.speed = 0
   s.z += s.speed * STEP
   const old = pose(route, prev)
+  if (route.bend?.drop && prev < route.bend.start + EXIT && s.z >= route.bend.start + EXIT)
+    award(s, 'Level ' + levelAt(route, s.z), 250, false)
   const remaining = route.next - s.z
   let chosen: Side | 0 = 0
   if (s.scored) {
@@ -345,7 +435,8 @@ export function advance(s: State, c: Control) {
     if (s.scored) nextPassage(s, side, risk)
   }
   s.vy += (c.y * (s.scored ? 17 : legacy ? 10 : 13) - s.vy) * (s.scored ? 0.155 : legacy ? 0.085 : 0.11)
-  s.y += s.vy * STEP + (old.height - pose(route, s.z).height) * 0.28
+  // Steering stays in the tunnel cross section, even while world altitude drops.
+  s.y += s.vy * STEP + (route.bend?.maze ? 0 : (old.height - pose(route, s.z).height) * 0.28)
   const impact = (damage: number) => {
     if (s.impact > 0) return
     s.integrity = Math.max(0, s.integrity - Math.round(damage))
@@ -369,7 +460,10 @@ export function advance(s: State, c: Control) {
     s.vy *= -0.55
   }
   if (!legacy) {
-    for (const p of s.items) if (p.hunter) hunt(s, p, p.hunter)
+    for (const p of s.items) {
+      if (p.hunter) hunt(s, p, p.hunter)
+      if (p.collapse) collapse(s, p)
+    }
     s.items.sort((a, b) => a.z - b.z)
     if (s.scored) {
       while (s.rings.length && s.rings[0].z <= s.z) {
@@ -388,6 +482,7 @@ export function advance(s: State, c: Control) {
     if (p.z > s.z) return true
     if (blocked(p, s.x, s.y)) {
       if (p.hunter) s.breach = s.t
+      if (s.scored) blast(s, 'crash', s)
       impact(
         s.scored
           ? (p.hunter ? 22 : 12) + s.speed * 0.34
@@ -409,6 +504,7 @@ export function advance(s: State, c: Control) {
   }
 }
 export type Run = {
+  maze?: boolean
   score?: number
   gates?: number
   kills?: number

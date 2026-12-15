@@ -1,4 +1,4 @@
-import { lead, LOCK, ARC } from './route'
+import { lead, LOCK, ARC, DIVE, EXIT, drops, levelAt, pose } from './route'
 import { useEffect, useRef, useState } from 'react'
 import {
   advance,
@@ -37,6 +37,9 @@ type Props = {
 }
 const load = () => import('./renderer')
 function Graph({ s }: { s: State }) {
+  const heights = s.history.map((p) => p[1])
+  const lo = Math.min(altitude(s) - 10, ...heights),
+    hi = Math.max(altitude(s) + 10, ...heights)
   return (
     <svg viewBox="0 0 200 60" aria-label="Altitude history">
       <path d="M0 2H200M0 30H200M0 58H200" stroke="#a9ced64d" />
@@ -45,7 +48,7 @@ function Graph({ s }: { s: State }) {
         strokeWidth="1.5"
         fill="none"
         points={s.history
-          .map(([x, y]) => [200 - (s.z - x) * 0.93, clamp(30 - (y - 120) * 0.84, 1, 59)])
+          .map(([x, y]) => [200 - (s.z - x) * 0.93, 56 - ((y - lo) * 52) / (hi - lo)])
           .join(' ')}
       />
     </svg>
@@ -111,6 +114,7 @@ export function Flight({ mission, pilot, graph, audio, toggleAudio, home }: Prop
     let s = initial(
       mode.mode === 'replay' ? (mode.run.seed ?? null) : crypto.getRandomValues(new Uint32Array(1))[0],
       mode.mode !== 'replay' || mode.run.score !== undefined,
+      mode.mode !== 'replay' || !!mode.run.maze,
     )
     let feed = mode.mode === 'watch' ? mode.feed : null
     let done = false
@@ -126,6 +130,7 @@ export function Flight({ mission, pilot, graph, audio, toggleAudio, home }: Prop
           : {
               id: Date.now(),
               seed: s.seed ?? undefined,
+              maze: true,
               score: s.score,
               gates: s.gates,
               kills: s.kills,
@@ -307,8 +312,21 @@ export function Flight({ mission, pilot, graph, audio, toggleAudio, home }: Prop
   const direction = fork ? s.route.choice : s.route.bend?.side
   const ready = s.charge >= 1 && s.cooldown <= 0
   const locked = targetInRange(s)
+  const d = s.route.bend?.drop ? s.z - s.route.bend.start : -1000
+  const level = levelAt(s.route, s.z)
+  const pitch = Math.round((-pose(s.route, s.z).pitch * 180) / Math.PI)
+  const descending = d >= DIVE - 12 && d < EXIT
+  const caveIn = next?.collapse && next.z - s.z < 68
+  const breach = s.blasts.find((b) => b.kind === 'wall' && s.t - b.time < 0.43)
   const msg =
     status ||
+    (caveIn
+      ? 'Roof collapse   /   Dive or fire'
+      : breach
+        ? 'Wall breach   /   ' + (breach.x < 0 ? 'Left' : 'Right')
+        : descending
+          ? 'Shaft   /   ' + pitch + '° down   /   ' + Math.ceil(EXIT - d) + ' m'
+          : '') ||
     (shakeAmount(s) > 0
       ? s.t - s.breach < 0.6
         ? 'Hull breach'
@@ -472,6 +490,9 @@ export function Flight({ mission, pilot, graph, audio, toggleAudio, home }: Prop
                     <kbd>{side === -1 ? 'A' : 'D'}</kbd>
                     <span>
                       {risk ? 'Infested' : 'Resupply'}
+                      {s.route.mazeSeed !== null && (
+                        <b>{drops(s.route, side) ? '↓ Level ' + (level + 1) : '→ Level ' + level}</b>
+                      )}
                       <b>{risk ? '2× points' : '+20 hull'}</b>
                     </span>
                   </button>
@@ -497,7 +518,11 @@ export function Flight({ mission, pilot, graph, audio, toggleAudio, home }: Prop
         </div>
       )}
       {msg && !end && (
-        <div className={'advisory' + (danger || attacking || shakeAmount(s) > 0 ? ' warn' : '')}>
+        <div
+          className={
+            'advisory' + (caveIn || breach || danger || attacking || shakeAmount(s) > 0 ? ' warn' : '')
+          }
+        >
           {msg}
         </div>
       )}
@@ -507,7 +532,7 @@ export function Flight({ mission, pilot, graph, audio, toggleAudio, home }: Prop
           <strong>{Math.round(s.speed * 3.6)} km/h</strong>
         </div>
         <div>
-          <small>Altitude</small>
+          <small>{s.route.mazeSeed !== null ? 'Level ' + level : 'Altitude'}</small>
           <strong>{altitude(s)} m</strong>
         </div>
         <div>

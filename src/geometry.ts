@@ -49,6 +49,15 @@ export async function surfaces() {
     orange: emit(0xff954c),
     red: emit(0xff3818),
     glow: glow(0x7fceff, 0.85),
+    char: emit(0x030609),
+    flame: Object.assign(glow(0xffd37a, 1), { fog: false }),
+    smoke: new T.SpriteMaterial({
+      map: glowMap,
+      color: 0x171216,
+      depthWrite: false,
+      transparent: true,
+      opacity: 0.38,
+    }),
     crimson: Object.assign(glow(0xff1208, 1), { fog: false }),
     fire: glow(0xff5b24, 0.9),
     mist: glow(0x97d5ff, 0.26),
@@ -108,6 +117,7 @@ export class Batch {
 export function release(group: T.Object3D) {
   group.removeFromParent()
   group.traverse((o) => {
+    if (o instanceof T.InstancedMesh) o.dispose()
     if (o instanceof T.Mesh || o instanceof T.Points) o.geometry.dispose()
   })
 }

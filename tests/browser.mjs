@@ -41,7 +41,9 @@ try {
   await page.keyboard.press('ArrowLeft')
   await page.locator('.advisory').filter({ hasText: 'Banking left' }).waitFor()
   await page.keyboard.up('Shift')
-  await page.waitForTimeout(2000)
+  await page.locator('.advisory').filter({ hasText: 'Roof collapse' }).waitFor()
+  await page.locator('.advisory').filter({ hasText: '90° down' }).waitFor()
+  await page.locator('.readouts small').filter({ hasText: 'Level 2' }).waitFor()
   await click('Pause')
   await click('End flight')
   const stats = await page.locator('.stats').innerText()
@@ -50,8 +52,18 @@ try {
   console.log(stats)
   await click('Play recording')
   await page.locator('.feed button').click()
-  await page.locator('.advisory').filter({ hasText: 'Banking left' }).waitFor()
   await page.waitForSelector('text=End of recording')
+  // Check the simulated flight behind the dialog independently of the saved metadata.
+  assert.equal(await page.locator('.readouts small').nth(1).textContent(), 'Level 2')
+  assert.equal((await page.locator('.points strong').textContent()) + ' pts', result)
+  assert.equal(
+    await page.locator('.integrity strong').textContent(),
+    await page.locator('.stats strong').last().textContent(),
+  )
+  assert.equal(
+    await page.locator('.readouts strong').nth(2).textContent(),
+    await page.locator('.stats strong').first().textContent(),
+  )
   assert.equal(await page.locator('.stats').innerText(), stats)
   assert.equal(await page.locator('.result strong').innerText(), result)
   await click('Main menu')

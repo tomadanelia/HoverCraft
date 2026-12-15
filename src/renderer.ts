@@ -3,6 +3,8 @@ import { Batch, random, release, surfaces, vec, rotation, type Palette } from '.
 import { vessel, obstruction } from './hazards'
 import {
   bank,
+  DIVE,
+  EXIT,
   branch,
   entrance,
   follow,
@@ -13,6 +15,7 @@ import {
   type Frame,
   type Bend,
 } from './route'
+import { fracture, slab, burst } from './destruction'
 import { effects } from './effects'
 import { predator, animatePredator } from './predator'
 import {
@@ -31,7 +34,15 @@ const tau = Math.PI * 2
 function position(f: Frame, x = 0, y = 0, forward = 0) {
   const sn = Math.sin(f.heading),
     cs = Math.cos(f.heading)
-  return vec(f.east + x * cs + forward * sn, f.height + y, -f.north + x * sn - forward * cs)
+  const along = forward * Math.cos(f.pitch) - y * Math.sin(f.pitch)
+  return vec(
+    f.east + x * cs + along * sn,
+    f.height + y * Math.cos(f.pitch) + forward * Math.sin(f.pitch),
+    -f.north + x * sn - along * cs,
+  )
+}
+function orientation(f: Frame, roll = 0) {
+  return new T.Quaternion().setFromEuler(new T.Euler(f.pitch, -f.heading, roll, 'YXZ'))
 }
 function tunnel(m: Palette, start: number, bend: Bend | null) {
   const batch = new Batch()
@@ -63,6 +74,45 @@ function tunnel(m: Palette, start: number, bend: Bend | null) {
   hull.computeVertexNormals()
   batch.add(m.sheet, hull)
   const seed = start / length
+  const shaft = bend?.drop && start >= bend.start + DIVE && start < bend.start + EXIT
+  if (shaft) {
+    // Descending service ladders and chevrons give the lift shaft its own silhouette.
+    for (const side of [-1, 1])
+      for (let k = 0; k < 5; k++) {
+        const t = start + k * 5
+        const x = side * 13.7
+        for (const h of [-1, 1]) {
+          batch.rod(m.orange, position(frame(t), x, h * 1.35), position(frame(t + 1.75), x, 0), 0.125)
+          batch.rod(m.iron, position(frame(t), x, h * 2.1), position(frame(t + 5), x, h * 2.1), 0.31)
+        }
+        batch.glow(m.fire, position(frame(t + 1.7), x * 0.98), 3.3)
+        if (k === 0) {
+          const f = frame(t)
+          for (const y of [-1, 1]) {
+            const a = position(f, side * 13.7, 4 * y),
+              b = position(f, side * 7.6, 10.1 * y)
+            batch.rod(m.iron, a, b, 0.67)
+            batch.rod(
+              m.rust,
+              position(f, side * 13.5, 4 * y, -0.5),
+              position(f, side * 7.4, 10.1 * y, -0.5),
+              0.32,
+            )
+            for (let i = 0; i < 7; i++) {
+              const pt = a.clone().lerp(b, i / 7)
+              batch.box(
+                i % 2 ? m.black : m.orange,
+                pt,
+                1.42,
+                0.45,
+                1.46,
+                orientation(f, side * y * 0.78),
+              )
+            }
+          }
+        }
+      }
+  }
   const samples = Array.from({ length: 7 }, (_, i) => start + (length * i) / 6)
   for (let j = 0; j < 3; j++) {
     const t = start + (length * j) / 3 + 0.3
@@ -70,7 +120,7 @@ function tunnel(m: Palette, start: number, bend: Bend | null) {
     const ring = (depth: number, thickness: number, mat: T.Material, sides = 36) => {
       const geo = new T.TorusGeometry(1, thickness / 13, 7, sides)
       geo.scale(width(t) + 1.65 - depth, 13.9 - depth, 13)
-      batch.add(mat, geo, position(f), rotation(0, -f.heading))
+      batch.add(mat, geo, position(f), orientation(f))
     }
     ring(0.77, j === 0 ? 0.74 : 0.47, j === 0 ? m.rust : m.plating)
     ring(1.21, 0.16, m.iron)
@@ -78,7 +128,7 @@ function tunnel(m: Palette, start: number, bend: Bend | null) {
       for (let k = 0; k < 28; k++) {
         const a = (tau * k) / 28
         const pos = point(t, a, 0.89)
-        const q = rotation(0, -f.heading, a)
+        const q = orientation(f, a)
         batch.box(m.iron, pos, 1.45, 1.13, 1.98, q)
         batch.box(m.rust, point(t, a, 1.61), 0.14, 0.85, 0.97, q)
         batch.box(m.charcoal, point(t, a, 1.68), 0.09, 0.7, 0.86, q)
@@ -127,7 +177,7 @@ function tunnel(m: Palette, start: number, bend: Bend | null) {
       const a = 0.9 * random(n + 1) - 0.81
       const angle = side === 1 ? a : Math.PI - a
       const t = start + 2 + random(n) * 21
-      const q = rotation(0, -frame(t).heading, angle)
+      const q = orientation(frame(t), angle)
       const cap = point(t, angle, 1.18)
       batch.box(k % 3 ? m.plating : m.rust, cap, 1.26, random(n + 2) * 2.6 + 1, 2.4, q)
       for (let j = 0; j < 6; j++) {
@@ -153,18 +203,18 @@ function tunnel(m: Palette, start: number, bend: Bend | null) {
       const a = upper ? 1.24 : -0.17
       const angle = side === 1 ? a : Math.PI - a
       const base = point(t, angle, 1.84)
-      batch.box(m.black, base, 0.65, 0.95, 2.7, rotation(0, -f.heading, angle))
+      batch.box(m.black, base, 0.65, 0.95, 2.7, orientation(f, angle))
       const lamp = point(t, angle, 2.22)
       if (random(seed * 5 + i * 3 + side) < 0.17) continue
       batch.box(
-        upper ? m.white : m.orange,
+        upper && !shaft ? m.white : m.orange,
         lamp,
         0.18,
         upper ? 0.45 : 0.15,
         upper ? 2 : 0.97,
-        rotation(0, -f.heading, angle),
+        orientation(f, angle),
       )
-      batch.glow(upper ? m.glow : m.fire, point(t, angle, 2.53), upper ? 6 : 2.7)
+      batch.glow(upper && !shaft ? m.glow : m.fire, point(t, angle, 2.53), upper ? 6 : 2.7)
       if (upper) batch.glow(m.mist, point(t, angle, 4), 18, 22)
     }
   }
@@ -175,9 +225,9 @@ function tunnel(m: Palette, start: number, bend: Bend | null) {
   }
   for (let k = 0; k < 16; k++) {
     const f = frame(start + (length * k) / 16)
-    batch.box(m.plating, position(f, 0, -12.35), 5.8, 0.42, 1.64, rotation(0, -f.heading))
+    batch.box(m.plating, position(f, 0, -12.35), 5.8, 0.42, 1.64, orientation(f))
     for (const side of [-1, 1])
-      batch.box(m.iron, position(f, side * 2.12, -12.03), 1.6, 0.33, 1.23, rotation(0, -f.heading))
+      batch.box(m.iron, position(f, side * 2.12, -12.03), 1.6, 0.33, 1.23, orientation(f))
   }
   if (seed % 3 !== 0) {
     for (let k = 0; k < 3; k++) {
@@ -281,7 +331,7 @@ function stream(scene: T.Scene, m: Palette) {
       const origin = entrance(r)
       ensure('split' + r.next, () => junction(m, origin))
       for (const side of [-1, 1] as const) {
-        const preview = branch(r.next, side, origin)
+        const preview = branch(r.next, side, origin, r)
         // Stage the previews as the junction approaches instead of creating eight sections at once.
         for (let z = r.next; z <= Math.min(s.z + 118, r.next + 75); z += length) section(z, preview)
       }
@@ -300,18 +350,44 @@ function stream(scene: T.Scene, m: Palette) {
       const group = ensure('gate' + ring.z, () => gate(m))
       const f = pose(r, ring.z)
       group.position.copy(position(f, ring.x, ring.y))
-      group.rotation.set(0, -f.heading, s.t * 0.42, 'YXZ')
+      group.quaternion.copy(orientation(f, s.t * 0.42))
+    }
+    for (const e of s.blasts) {
+      const age = s.t - e.time
+      if (age > 1.8 || s.z - e.z > 30) continue
+      const group = ensure('burst' + e.time + e.kind + e.z, () => {
+        const g = burst(m, e)
+        g.position.copy(position(e.frame, e.x, e.y))
+        g.quaternion.copy(orientation(e.frame))
+        return g
+      })
+      group.userData.update(age)
+    }
+    for (const e of s.scars) {
+      if (s.z - e.z > 27) continue
+      ensure('scar' + e.z, () => {
+        const g = fracture(m)
+        g.position.copy(position(e.frame, e.x, e.y))
+        g.quaternion.copy(orientation(e.frame, e.kind === 'wall' ? (-Math.sign(e.x) * Math.PI) / 2 : 0))
+        return g
+      })
     }
     for (const item of s.items) {
+      if (item.wall && item.opened === undefined) continue
       if (item.z - s.z > 118) continue
       const group = ensure('debris' + itemKey(item), () => {
         const pivot = new T.Group()
-        pivot.add(item.hunter ? predator(m) : obstruction(m, item))
+        pivot.add(item.collapse ? slab(m) : item.hunter ? predator(m) : obstruction(m, item))
         return pivot
       })
       const f = pose(r, item.z)
       group.position.copy(position(f, item.x, item.y))
-      group.rotation.y = -f.heading
+      group.quaternion.copy(orientation(f))
+      if (item.collapse) {
+        const t = (10 - item.y) / 11.5
+        group.rotateZ(t * 0.12)
+        group.rotateX(t * -0.19)
+      }
       if (item.hunter) {
         group.userData.lastSeen = s.t
         group.userData.distance = item.z
@@ -384,6 +460,7 @@ export async function makeScene(node: HTMLDivElement) {
   const head = new T.PointLight(0xa5d6ff, 117, 29, 1.65)
   const tail = new T.PointLight(0x66c4ff, 32, 9)
   const glow = new T.PointLight(0xc0e7ff, 570, 43, 1.64)
+  const shaftLight = new T.Color(0xff7744)
   const warm = new T.PointLight(0xff8037, 145, 23, 1.62)
   scene.add(ship, sun, field, head, glow, tail, warm)
   const update = stream(scene, m)
@@ -454,7 +531,7 @@ export async function makeScene(node: HTMLDivElement) {
       ship.position.copy(position(f, s.x, s.y + bob))
       ship.rotation.order = 'YXZ'
       ship.rotation.set(
-        s.vy * 0.012 + Math.sin(s.t * 1.57) * 0.01,
+        f.pitch + s.vy * 0.012 + Math.sin(s.t * 1.57) * 0.01,
         -dir - s.vx * 0.006,
         -clamp(s.vx * 0.02, -0.27, 0.27) - roll * 0.29,
       )
@@ -463,7 +540,8 @@ export async function makeScene(node: HTMLDivElement) {
       const current = s.route.bend ? s.z - s.route.bend.start : Infinity
       const center = LANE * (s.route.bend?.side ?? 0) * clamp(1 - current / 34, 0, 1)
       const cx = (s.x + center) * 0.69 - center
-      const shake = reduced ? 0 : shakeAmount(s) * 0.52
+      const shock = s.blasts.reduce((a, b) => Math.max(a, 1 - (s.t - b.time) / 0.44), 0)
+      const shake = reduced ? 0 : shakeAmount(s) * 0.52 + shock * 0.125
       if (!reduced) {
         const fov =
           (w < h ? 78 : 65) +
@@ -473,12 +551,14 @@ export async function makeScene(node: HTMLDivElement) {
           camera.updateProjectionMatrix()
         }
       }
-      const view = position(f, cx, clamp(s.y * 0.72 + 3.6, -6, 8.1), -cameraDist)
+      const shaft = s.route.bend?.drop && current > DIVE - 10 && current < EXIT + 40
+      const behind = shaft ? pose(s.route, s.z - cameraDist) : f
+      const view = position(behind, cx, clamp(s.y * 0.72 + 3.6, -6, 8.1), shaft ? 0 : -cameraDist)
       camera.position.lerp(view, follow)
       camera.position.y += Math.sin(s.t * 81) * shake
       camera.rotation.order = 'YXZ'
       camera.rotation.set(
-        -0.065 + s.vy * 0.004,
+        (shaft ? pose(s.route, s.z - cameraDist * 0.39).pitch : 0) - 0.065 + s.vy * 0.004,
         -dir - roll * 0.11,
         roll * 0.077 + shake * 0.12 * Math.sin(s.t * 57),
       )
@@ -516,7 +596,15 @@ export async function makeScene(node: HTMLDivElement) {
         trailPoints.needsUpdate = true
       }
       const dread = fx.draw(s, ship, dt, at)
+      const recent = s.blasts.at(-1)
+      if (recent && shock > 0) {
+        warm.position.copy(position(recent.frame, recent.x * 0.74, recent.y * 0.7, -3))
+        warm.intensity = 1000 * shock
+      }
       glow.intensity *= 1 - 0.88 * dread
+      const descent = -Math.sin(f.pitch)
+      glow.color.setHex(0xc0e7ff).lerp(shaftLight, descent)
+      glow.intensity *= 1 + 0.38 * descent
       field.intensity = 0.61 - 0.31 * dread
       head.intensity = 117 - 44 * dread
       renderer.render(scene, camera)

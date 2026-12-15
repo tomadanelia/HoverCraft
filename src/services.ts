@@ -24,7 +24,7 @@ export function finish(r: Run) {
 }
 export type Feed = { id: string; pilot: Pilot; state: State; paused: boolean; seen: number }
 export const broadcast =
-  typeof BroadcastChannel === 'function' ? new BroadcastChannel('flymobile.transit.v3') : null
+  typeof BroadcastChannel === 'function' ? new BroadcastChannel('flymobile.transit.v4') : null
 export const tab = Math.random().toString(36).slice(2)
 
 let ac: AudioContext | undefined
@@ -133,6 +133,34 @@ export function encounterAudio() {
       sweep('triangle', 510, 88, 0.32, 0.12)
     if (s.rewards.some((r) => r.time > prev && r.label === 'Checkpoint')) {
       for (let i = 0; i < 3; i++) sweep('sine', 330 + 110 * i, 440 + 110 * i, 0.36, 0.1, i * 0.09)
+    }
+    for (const b of s.blasts) {
+      if (b.time <= prev || s.t - b.time > 0.45) continue
+      const pan = Math.tanh((b.x - s.x) / 11)
+      const roof = b.kind === 'roof'
+      if (roof || b.kind === 'wall') {
+        sweep('sine', roof ? 112 : 160, 26, 0.83, 0.21, 0, pan)
+        for (let i = 0; i < 6; i++)
+          sweep('triangle', 690 - i * 53, 65, 0.29, 0.059, i * (roof ? 0.079 : 0.042), pan)
+      }
+      const source = ctx.createBufferSource(),
+        filter = ctx.createBiquadFilter(),
+        gain = ctx.createGain(),
+        stereo = ctx.createStereoPanner()
+      const duration = roof ? 1.3 : 0.8
+      const buffer = ctx.createBuffer(1, Math.round(ctx.sampleRate * duration), ctx.sampleRate)
+      const data = buffer.getChannelData(0)
+      for (let i = 0; i < data.length; i++) data[i] = Math.random() * 2 - 1
+      source.buffer = buffer
+      const t = ctx.currentTime
+      stereo.pan.value = pan
+      filter.type = 'lowpass'
+      filter.frequency.setValueAtTime(roof ? 1680 : 3200, t)
+      filter.frequency.exponentialRampToValueAtTime(90, t + duration)
+      gain.gain.setValueAtTime(0.29, t)
+      gain.gain.exponentialRampToValueAtTime(0.002, t + duration)
+      source.connect(filter).connect(gain).connect(stereo).connect(effects)
+      source.start()
     }
     if (impact) sound(true)
     if (fired && s.shot) {
